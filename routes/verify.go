@@ -12,11 +12,12 @@ import (
 // verify checks log integrity. With ?subject= it re-verifies every stored seal
 // for that subject; with ?period=YYYY-MM[-DD] it recomputes the period
 // checkpoint from the current rows and compares it to the sealed checkpoint
-// (detecting any row added/removed since the checkpoint).
+// (detecting any row added/removed since the checkpoint). Records that
+// arrived after the month was sealed are counted apart and are no mismatch.
 //
 // @operationId VerifyIntegrity
 // @title Verify access-log integrity
-// @description Re-verifies seals for a subject (?subject=) or recomputes and compares a period checkpoint (?period=YYYY-MM). A mismatch is reported and raises a security event.
+// @description Re-verifies seals for a subject (?subject=) or recomputes and compares a period checkpoint (?period=YYYY-MM). A mismatch is reported and raises a security event. For a period, ok does not cover the records counted in arrivedAfterSeal.
 // @param subject query string false "Verify all records for this data-subject ref"
 // @param period query string false "Verify this retention period's checkpoint (YYYY-MM or YYYY-MM-DD)"
 // @success 200 VerifyResponse response.Verify "Verification result"
@@ -94,11 +95,27 @@ func (r *router) verifyPeriod(ctx *azugo.Context, period string) {
 		return
 	}
 
+	// Records marked as having arrived after the seal are not part of it. A
+	// mark that is not ours, or that is there twice, counts as a changed row.
+	sealed := make([]string, 0, len(seals))
+	late := make(map[string]bool)
+
+	for _, s := range seals {
+		if r.Sealer().ArrivedLate(s, p) {
+			late[s] = true
+
+			continue
+		}
+
+		sealed = append(sealed, s)
+	}
+
 	out := response.Verify{
-		Scope:   "period",
-		Target:  p,
-		Checked: count,
-		OK:      r.Sealer().VerifyCheckpoint(seals, count, cp.Seal),
+		Scope:            "period",
+		Target:           p,
+		Checked:          count,
+		ArrivedAfterSeal: len(late),
+		OK:               r.Sealer().VerifyCheckpoint(sealed, count-len(late), cp.Seal),
 	}
 	if !out.OK {
 		out.Mismatches = append(out.Mismatches, p)

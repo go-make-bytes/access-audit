@@ -1,7 +1,7 @@
 // Package tasks holds the access-audit background tasks. The retention task is
 // the operational half of the integrity + retention design:
-// on a schedule it (1) seals a checkpoint for every closed retention period that
-// lacks one, then (2) purges records in periods older than the accountability
+// on a schedule it (1) seals a checkpoint for every retention period that ended
+// at least the checkpoint delay ago and lacks one, then (2) purges records in periods older than the accountability
 // window — skipping any subject under legal hold — and reports the purge so the
 // fact of deletion is auditable.
 package tasks
@@ -25,6 +25,9 @@ type RetentionConfig struct {
 	Events   *events.Emitter
 	Interval time.Duration
 	Window   time.Duration
+	// CheckpointDelay is how long after its end a month is sealed, so that
+	// records still on their way are part of the checkpoint.
+	CheckpointDelay time.Duration
 	// VerifyRetentionDays is the verify abuse-evidence window (days); its sweep
 	// rides the same schedule. Zero disables the verify sweep.
 	VerifyRetentionDays int
@@ -73,10 +76,14 @@ func (t *retentionTask) Stop() {
 
 // runOnce performs one sweep: checkpoint closed periods, then purge expired ones.
 func (t *retentionTask) runOnce(ctx context.Context) {
-	now := time.Now().UTC()
+	t.sweep(ctx, time.Now().UTC())
+}
 
-	// 1. Seal a checkpoint for every closed period (< current month) missing one.
-	before := store.Period(now)
+// sweep is runOnce as of now.
+func (t *retentionTask) sweep(ctx context.Context, now time.Time) {
+	// 1. Seal a checkpoint for every period that ended CheckpointDelay ago or
+	// earlier and has none.
+	before := store.Period(now.Add(-t.cfg.CheckpointDelay))
 	pending, err := t.cfg.Store.PendingCheckpointPeriods(ctx, before)
 	if err != nil {
 		t.log().Error("retention: list pending checkpoints", zap.Error(err))
@@ -118,6 +125,9 @@ func (t *retentionTask) runOnce(ctx context.Context) {
 }
 
 func (t *retentionTask) checkpoint(ctx context.Context, period string) error {
+	t.cfg.Sealer.Gate.Lock()
+	defer t.cfg.Sealer.Gate.Unlock()
+
 	seals, count, err := t.cfg.Store.SealsForPeriod(ctx, period)
 	if err != nil {
 		return err

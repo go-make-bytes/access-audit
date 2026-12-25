@@ -53,6 +53,11 @@ type Configuration struct {
 	// a DPO decision; the default is a conservative 365 days.
 	RetentionWindow time.Duration `mapstructure:"access_audit_retention_window" validate:"required,gt=0"`
 
+	// CheckpointDelay is how long after its end a month is sealed. Records
+	// that producers held through an outage arrive late; those that arrive
+	// within the delay are part of the month's checkpoint.
+	CheckpointDelay time.Duration `mapstructure:"access_audit_checkpoint_delay" validate:"gte=0"`
+
 	// VerifyRetentionDays is the retention window (days) for the purpose-scoped
 	// verify abuse-evidence store — it carries IP/user-agent (personal data), so
 	// the window keeps holding them proportionate. Swept on the same schedule as
@@ -79,6 +84,7 @@ func (c *Configuration) Bind(_ string, v *viper.Viper) {
 	v.SetDefault("access_audit_retention_interval", 24*time.Hour)
 	v.SetDefault("access_audit_retention_window", 365*24*time.Hour)
 	v.SetDefault("verify_audit_retention_days", 90)
+	v.SetDefault("access_audit_checkpoint_delay", 7*24*time.Hour)
 
 	// The seal key is a secret — prefer the remote secret store (Vault).
 	if key, err := corecfg.LoadRemoteSecret("ACCESS_AUDIT_SEAL_KEY"); err == nil && key != "" {
@@ -96,6 +102,7 @@ func (c *Configuration) Bind(_ string, v *viper.Viper) {
 	_ = v.BindEnv("access_audit_system", "ACCESS_AUDIT_SYSTEM")
 	_ = v.BindEnv("access_audit_retention_interval", "ACCESS_AUDIT_RETENTION_INTERVAL")
 	_ = v.BindEnv("access_audit_retention_window", "ACCESS_AUDIT_RETENTION_WINDOW")
+	_ = v.BindEnv("access_audit_checkpoint_delay", "ACCESS_AUDIT_CHECKPOINT_DELAY")
 	_ = v.BindEnv("verify_audit_retention_days", "VERIFY_AUDIT_RETENTION_DAYS")
 }
 

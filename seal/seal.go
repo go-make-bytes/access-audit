@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/gmb-lib/go-platform-kit/broker"
@@ -27,6 +29,43 @@ import (
 // safe for concurrent use.
 type Sealer struct {
 	key []byte
+
+	// Gate keeps an append and the sealing of a month apart: an append holds
+	// it for reading while it marks and stores a record, the sweep for writing
+	// while it reads a month's seals and saves the checkpoint. It works within
+	// one instance of the service.
+	Gate sync.RWMutex
+}
+
+// latePrefix starts the stored seal of a record that arrived after its month
+// was sealed: "late:<row seal>:<mark>".
+const latePrefix = "late:"
+
+// Late marks rowSeal as the seal of a record that arrived after period was
+// sealed. The mark is keyed, so it cannot be put on a row without the key, and
+// names the period, so it cannot be carried to another.
+func (s *Sealer) Late(rowSeal, period string) string {
+	return latePrefix + rowSeal + ":" + s.lateMark(rowSeal, period)
+}
+
+// ArrivedLate reports whether stored is the seal of a record marked, with this
+// key, as having arrived after period was sealed.
+func (s *Sealer) ArrivedLate(stored, period string) bool {
+	rest, ok := strings.CutPrefix(stored, latePrefix)
+	if !ok {
+		return false
+	}
+
+	rowSeal, mark, ok := strings.Cut(rest, ":")
+
+	return ok && hmac.Equal([]byte(mark), []byte(s.lateMark(rowSeal, period)))
+}
+
+func (s *Sealer) lateMark(rowSeal, period string) string {
+	mac := hmac.New(sha256.New, s.key)
+	_, _ = fmt.Fprintf(mac, "late\n%s\n%s\n", period, rowSeal)
+
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // New returns a Sealer over a copy of key. key must be non-empty.
@@ -116,8 +155,13 @@ func (s *Sealer) Seal(e *broker.Envelope) (string, error) {
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-// Verify reports whether want is the valid seal for e (constant-time compare).
+// Verify reports whether want is the valid seal for e (constant-time compare),
+// marked as late or not.
 func (s *Sealer) Verify(e *broker.Envelope, want string) bool {
+	if rest, ok := strings.CutPrefix(want, latePrefix); ok {
+		want, _, _ = strings.Cut(rest, ":")
+	}
+
 	got, err := s.Seal(e)
 	if err != nil {
 		return false

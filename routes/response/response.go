@@ -33,6 +33,10 @@ type Verify struct {
 	Checked    int      `json:"checked"` // records (subject) or rows (period)
 	OK         bool     `json:"ok"`
 	Mismatches []string `json:"mismatches,omitempty"`
+	// ArrivedAfterSeal counts a period's records that arrived after it was
+	// sealed. They are stored and sealed row by row, and not covered by the
+	// checkpoint.
+	ArrivedAfterSeal int `json:"arrivedAfterSeal,omitempty"`
 }
 
 // LegalHold is the legal-hold change result.

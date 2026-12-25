@@ -100,6 +100,7 @@ func (a *App) init() error {
 		Interval:            cfg.RetentionInterval,
 		Window:              cfg.RetentionWindow,
 		VerifyRetentionDays: cfg.VerifyRetentionDays,
+		CheckpointDelay:     cfg.CheckpointDelay,
 		Logger:              a.Log(),
 	}))
 }

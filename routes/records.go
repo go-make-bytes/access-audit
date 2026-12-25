@@ -5,6 +5,9 @@ import (
 
 	"azugo.io/azugo"
 	"github.com/valyala/fasthttp"
+	"go.uber.org/zap"
+
+	"github.com/gmb-lib/go-platform-kit/broker"
 
 	"github.com/go-make-bytes/access-audit/routes/request"
 	"github.com/go-make-bytes/access-audit/routes/response"
@@ -42,11 +45,50 @@ func (r *router) recordAccess(ctx *azugo.Context) {
 	env := req.Envelope
 	request.Sanitize(&env)
 
-	sealHex, err := r.Sealer().Seal(&env)
+	res, late, err := r.appendSealed(ctx, env)
 	if err != nil {
 		ctx.Error(err)
 
 		return
+	}
+
+	if late && !res.Duplicate {
+		ctx.Log().Warn("access record arrived after its month was sealed",
+			zap.String("event_id", res.EventID), zap.String("period", store.Period(env.OccurredAt)))
+	}
+
+	if !res.Duplicate {
+		ctx.StatusCode(fasthttp.StatusCreated)
+	}
+	ctx.JSON(&response.Recorded{RecordID: res.RecordID, EventID: res.EventID, Duplicate: res.Duplicate})
+}
+
+// appendSealed seals env and appends it. A record of a month that already has
+// its checkpoint is stored like any other, its seal marked as late, so that
+// verification can tell it from a row put there by hand.
+func (r *router) appendSealed(ctx *azugo.Context, env broker.Envelope) (*store.AppendResult, bool, error) {
+	sealer := r.Sealer()
+
+	sealHex, err := sealer.Seal(&env)
+	if err != nil {
+		return nil, false, err
+	}
+
+	sealer.Gate.RLock()
+	defer sealer.Gate.RUnlock()
+
+	late := false
+
+	// The current month is never sealed, so only an older record is looked up.
+	if period := store.Period(env.OccurredAt); period < store.Period(time.Now()) {
+		cp, err := r.Store().LoadCheckpoint(ctx, period)
+		if err != nil {
+			return nil, false, err
+		}
+
+		if cp != nil {
+			late, sealHex = true, sealer.Late(sealHex, period)
+		}
 	}
 
 	res, err := r.Store().Append(ctx, &store.Record{
@@ -55,16 +97,8 @@ func (r *router) recordAccess(ctx *azugo.Context) {
 		SourceService: ctx.User().ID(), // derived from the authenticated identity
 		System:        r.Config().System,
 	})
-	if err != nil {
-		ctx.Error(err)
 
-		return
-	}
-
-	if !res.Duplicate {
-		ctx.StatusCode(fasthttp.StatusCreated)
-	}
-	ctx.JSON(&response.Recorded{RecordID: res.RecordID, EventID: res.EventID, Duplicate: res.Duplicate})
+	return res, late, err
 }
 
 // subjectRecords answers a DSAR: every access record concerning a data subject.
