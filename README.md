@@ -131,7 +131,7 @@ sequenceDiagram
     end
 
     Note over AA,DB: retention task — on start, then every interval
-    AA->>DB: CALL periods_pending_checkpoint(before=this month)
+    AA->>DB: CALL periods_pending_checkpoint(before=month of now - delay)
     loop each closed period lacking a checkpoint
         AA->>DB: CALL seals_for_period → ordered seals + count
         AA->>S: Checkpoint(seals, count) → HMAC
@@ -149,10 +149,11 @@ sequenceDiagram
 The integrity scheme is deliberately purge-compatible — a retained period can be proven intact without reference to any period that has since been deleted.
 
 - **Per-row seal.** On append the service computes `HMAC-SHA256(key, canonical(envelope))` and stores the hex digest alongside the verbatim record. The canonical form is a fixed-order projection of the content-bearing envelope fields with `data_subjects` and `category` sorted and `occurred_at` normalised to RFC 3339 nano UTC, so the bytes reproduce exactly after the JSON/JSONB round-trip the verify path relies on. It deliberately **excludes** any store-assigned sequence — the seal attests the producer's content, not anything the database adds. Verification is a constant-time compare (`hmac.Equal`).
-- **Per-period checkpoint.** The retention task seals an HMAC over each closed period's ordered row seals plus the row count. Adding or removing a row after the checkpoint changes both the count and the seal list, so the recomputed checkpoint no longer matches — which is exactly what proves a retained period was not altered. Checkpoints are **write-once** per period.
+- **Per-period checkpoint.** The retention task seals an HMAC over each closed period's ordered row seals plus the row count. Adding or removing a row after the checkpoint changes both the count and the seal list, so the recomputed checkpoint no longer matches. It compares the stored seals; whether a row's content still matches its own seal is what the check by subject answers. Checkpoints are **write-once** per period.
+- **Records that arrive late.** Producers keep a record until it is stored, so an outage delays records. A month is therefore sealed `ACCESS_AUDIT_CHECKPOINT_DELAY` (7 days) after its end; what arrives by then is part of the checkpoint. A record that arrives for a sealed month, after a longer outage, is stored like any other and its stored seal carries a keyed mark (`late:…`). Verifying the period leaves marked records out of the checkpoint and reports their number as `arrivedAfterSeal`; `ok` stays `true` if the sealed rows are unchanged. **The checkpoint does not cover marked records:** each still has its own seal (verify by subject), but the removal of one is not detected by the check. The warning line `access record arrived after its month was sealed` names the `event_id` of each, so the number and the ids can be compared with the log. A mark that was not made with the key, or that appears twice, reads as a mismatch. The mark relies on the append and the sweep being kept apart within one instance: with several instances, a record stored in the very moment another instance seals its month reads as a mismatch.
 - **Append-only.** The store role can only `INSERT` and `SELECT` through procedures; `UPDATE` is always blocked, and `DELETE` is permitted only inside the purge procedure (enforced by a `REVOKE` plus an append-only guard trigger in the schema).
 - **Legal hold.** A subject can be exempted from purge (`POST /v1/legal-holds`) — e.g. for an active investigation or dispute. Held subjects' records are skipped by every purge, and a purge that retained anything under hold is raised to a warning-severity security event so it stays visible.
-- **Purge of the expired.** The `access-audit-retention` task runs an initial sweep at startup and then on the configured interval: it checkpoints every closed period that lacks one, then purges every period older than the accountability window (holds skipped) and emits the fact of purge as a security event. `POST /v1/purge` triggers the same sweep on demand.
+- **Purge of the expired.** The `access-audit-retention` task runs an initial sweep at startup and then on the configured interval: it checkpoints every period that ended at least the checkpoint delay ago and lacks one, then purges every period older than the accountability window (holds skipped) and emits the fact of purge as a security event. `POST /v1/purge` triggers the same sweep on demand.
 
 ---
 
@@ -190,6 +191,7 @@ Standard platform/azugo + go-authbyte env applies (`SERVER_URLS`, `SERVICE_NAME`
 | `ACCESS_AUDIT_SEAL_KEY` | — (**required**, ≥ 32 bytes) | HMAC key for per-row seals and per-period checkpoints. Held in memory only; **never persisted with the records**. Loaded from the platform remote secret store when available, else from the environment. A shorter key fails startup |
 | `ACCESS_AUDIT_SYSTEM` | `default` | Optional tenant/system dimension stamped on every record |
 | `ACCESS_AUDIT_RETENTION_INTERVAL` | `24h` | Retention sweep cadence (checkpoint closed periods, then purge) |
+| `ACCESS_AUDIT_CHECKPOINT_DELAY` | `168h` (7 days) | How long after its end a month is sealed. Set it longer than the longest outage after which producers' buffered records should still be part of the checkpoint |
 | `ACCESS_AUDIT_RETENTION_WINDOW` | `8760h` (365 days) | Accountability window; records in periods older than `now − window` are purged unless under hold. The concrete value is a data-protection decision |
 | `VERIFY_AUDIT_RETENTION_DAYS` | `90` | Retention window (days) for the verify abuse-evidence store; its sweep rides the same schedule. IP/user-agent are personal data — the window keeps holding them proportionate |
 

@@ -3,6 +3,22 @@
 Notable changes to this service, newest first, per release. This file is written for whoever
 runs the service or integrates against it.
 
+## v0.5.0
+
+**Deploy this service before the services that take `go-gdpr-audit` v1.5.0.** That library keeps a record until it is
+stored, so records can now arrive days or weeks after the access they describe.
+
+### Changed
+
+- **go-platform-kit v1.17.0.** In a logged address the values of `state`, `code`, `nonce`, `ticket`, tokens and other
+  sign-in parameters read `[REDACTED]`; their names stay.
+- **A month is sealed 7 days after its end**, not at the first sweep after it. Set `ACCESS_AUDIT_CHECKPOINT_DELAY` to
+  change it (`0` seals as before). Nothing changes in the database.
+- **A record that arrives for a month already sealed is marked** in its stored seal. `GET /v1/verify?period=` then
+  answers `ok: true` with the number in the new field `arrivedAfterSeal`, where it answered a mismatch. Months that
+  took late records under an earlier release keep reading as mismatches.
+- Going back to an earlier release: the marked records read there as failed seals.
+
 ## v0.4.0
 
 ### Changed
