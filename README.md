@@ -66,7 +66,7 @@ All `/v1` routes require a go-authbyte DPoP-bound service token carrying an `acc
 | `GET /healthz` | public | Liveness — `200 ok` whenever the process is up |
 | `GET /readyz` | public | Readiness — `503` when the store is unreachable |
 
-On the write path the record body is the access-record envelope; the service **sanitises it defensively** before sealing — it strips content-bearing attribute keys (`document_bytes`, `free_text`, `email`, `phone`, …), truncates string attribute values to 256 runes, and rejects any `data_subjects` value that looks like a national identifier, an e-mail, or a name with spaces. The `data_subjects` contract is **pseudonymous internal references only**; identifying values must never land in the store or its DSAR index.
+On the write path the record body is the access-record envelope; the service **sanitises it defensively** before sealing — it strips content-bearing attribute keys (`document_bytes`, `free_text`, `email`, `phone`, …), truncates string attribute values to 256 runes, and rejects any `data_subjects` value that looks like a national identifier (bare, or with a person's kind and country in front, as in `PNOLV-…`, `IDCLV-…`, `PASLV-…`; an organisation's code, `NTRLV-…` or `VATLV-…`, is accepted), an e-mail, or a name with spaces. The `data_subjects` contract is **pseudonymous internal references only**; identifying values must never land in the store or its DSAR index.
 
 ---
 

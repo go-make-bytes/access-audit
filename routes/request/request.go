@@ -2,6 +2,7 @@
 package request
 
 import (
+	"regexp"
 	"strings"
 
 	"azugo.io/azugo"
@@ -88,9 +89,36 @@ func validSubjectRef(s string) bool {
 	return !looksLikePersonalCode(s)
 }
 
+// prefixedPersonCode is a person's code written with the kind of identifier and the
+// country in front, as a certificate names its holder: "PNOLV-…", "IDCLV-…",
+// "PASLV-…". The kinds are those the standard gives to a natural person
+// [ETSI EN 319 412-1 V1.7.1 §5.1.3]; an organisation's code ("NTRLV-…",
+// "VATLV-…") has another one and names no person.
+var prefixedPersonCode = regexp.MustCompile(`(?i)^(?:PNO|IDC|PAS|TAX|TIN|EID)[A-Z]{2}-(.+)$`)
+
+// minCodeDigits tells a code from a client id that happens to begin like one
+// ("eidas-portal"): no kind of person's code has fewer digits.
+const minCodeDigits = 5
+
+func countDigits(s string) int {
+	n := 0
+	for _, c := range s {
+		if c >= '0' && c <= '9' {
+			n++
+		}
+	}
+
+	return n
+}
+
 // looksLikePersonalCode flags an 11-digit Latvian-style personal code
-// (optionally with a single dash), e.g. "XXXXXX-XXXXX".
+// (optionally with a single dash), e.g. "XXXXXX-XXXXX", and a person's code with
+// its prefix.
 func looksLikePersonalCode(s string) bool {
+	if m := prefixedPersonCode.FindStringSubmatch(s); m != nil {
+		return countDigits(m[1]) >= minCodeDigits
+	}
+
 	digits := 0
 	dashes := 0
 	for _, c := range s {

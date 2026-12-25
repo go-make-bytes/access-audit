@@ -5,11 +5,21 @@ runs the service or integrates against it.
 
 ## v0.5.0
 
-**Deploy this service before the services that take `go-gdpr-audit` v1.5.0.** That library keeps a record until it is
-stored, so records can now arrive days or weeks after the access they describe.
+**The order of deployment** depends on whether the envelope service runs:
+
+- **Without it:** this service first, then the services that take `go-gdpr-audit` v1.5.0. That library keeps a record
+  until it is stored, so records can now arrive days or weeks after the access they describe.
+- **With it:** the envelope service first (v0.6.1), then wait until its outbox is empty, then this service, on one day and
+  not across the end of a month. An older envelope service names an invited person by their code, and this service
+  refuses such a record: the producer then sets it aside in its outbox's `refused` folder, or loses it when the outbox is
+  in memory.
 
 ### Changed
 
+- **A person's code with its prefix is refused** in `data_subjects` (`422`), as a bare one already was: a kind of
+  identifier that names a person (`PNO`, `IDC`, `PAS`, `TAX`, `TIN`, `EID`), a country and a hyphen, as in `PNOLV-…`.
+  An organisation's code (`NTRLV-…`, `VATLV-…`) names no person and is stored as before. Records already stored do
+  not change.
 - **go-platform-kit v1.17.0.** In a logged address the values of `state`, `code`, `nonce`, `ticket`, tokens and other
   sign-in parameters read `[REDACTED]`; their names stay.
 - **A month is sealed 7 days after its end**, not at the first sweep after it. Set `ACCESS_AUDIT_CHECKPOINT_DELAY` to
