@@ -20,8 +20,9 @@ runs the service or integrates against it.
   identifier that names a person (`PNO`, `IDC`, `PAS`, `TAX`, `TIN`, `EID`), a country and a hyphen, as in `PNOLV-…`.
   An organisation's code (`NTRLV-…`, `VATLV-…`) names no person and is stored as before. Records already stored do
   not change.
-- **go-platform-kit v1.17.0.** In a logged address the values of `state`, `code`, `nonce`, `ticket`, tokens and other
+- **go-platform-kit v1.18.0.** In a logged address the values of `state`, `code`, `nonce`, `ticket`, tokens and other
   sign-in parameters read `[REDACTED]`; their names stay.
+  A request's trace no longer carries the caller's address; the request log keeps it (`source.ip`).
 - **A month is sealed 7 days after its end**, not at the first sweep after it. Set `ACCESS_AUDIT_CHECKPOINT_DELAY` to
   change it (`0` seals as before). Nothing changes in the database.
 - **A record that arrives for a month already sealed is marked** in its stored seal. `GET /v1/verify?period=` then
