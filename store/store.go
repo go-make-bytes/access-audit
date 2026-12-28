@@ -88,6 +88,9 @@ type Store interface {
 	AppendVerifyEvent(ctx context.Context, ev *VerifyEvent) (string, error)
 	// SweepVerifyExpired deletes verify events older than the retention window.
 	SweepVerifyExpired(ctx context.Context, retentionDays int) (*VerifySweepResult, error)
+	// VerifyAuditDeployed reports whether the verify-evidence store is part of
+	// this database. A deployment with no public verification leaves it out.
+	VerifyAuditDeployed(ctx context.Context) (bool, error)
 	// Ping verifies backend connectivity for readiness checks.
 	Ping(ctx context.Context) error
 	// Close releases backend resources.
