@@ -29,7 +29,8 @@ type RetentionConfig struct {
 	// records still on their way are part of the checkpoint.
 	CheckpointDelay time.Duration
 	// VerifyRetentionDays is the verify abuse-evidence window (days); its sweep
-	// rides the same schedule. Zero disables the verify sweep.
+	// rides the same schedule, where the database has the verify-evidence store.
+	// The service's configuration requires it to be above zero.
 	VerifyRetentionDays int
 	Logger              *zap.Logger
 }
@@ -38,6 +39,11 @@ type retentionTask struct {
 	cfg    RetentionConfig
 	ticker *time.Ticker
 	stop   chan bool
+
+	// What the sweeps have learnt of the verify-evidence store; used by the
+	// sweeping goroutine alone.
+	verifyDeployed   bool
+	verifyAbsentSaid bool
 }
 
 // NewRetentionTask returns the retention sweep task (checkpoint + purge).
@@ -111,7 +117,7 @@ func (t *retentionTask) sweep(ctx context.Context, now time.Time) {
 		zap.Int64("retained_under_hold", res.RetainedUnderHold))
 
 	// 3. Sweep the verify abuse-evidence store past its own (shorter) window.
-	if t.cfg.VerifyRetentionDays > 0 {
+	if t.cfg.VerifyRetentionDays > 0 && t.hasVerifyStore(ctx) {
 		vres, err := t.cfg.Store.SweepVerifyExpired(ctx, t.cfg.VerifyRetentionDays)
 		if err != nil {
 			t.log().Error("retention: verify-evidence sweep", zap.Error(err))
@@ -122,6 +128,35 @@ func (t *retentionTask) sweep(ctx context.Context, now time.Time) {
 			zap.String("cutoff", vres.Cutoff),
 			zap.Int64("purged", vres.Purged))
 	}
+}
+
+// hasVerifyStore reports whether there is a verify-evidence store to sweep. A
+// database without one is a normal deployment, so it is asked for rather than
+// found out by a failing sweep: at each sweep while it is absent, so that one
+// added later is swept without a restart, and no more once it is there. A
+// question that fails lets the sweep run, so that a real fault is not hidden.
+func (t *retentionTask) hasVerifyStore(ctx context.Context) bool {
+	if t.verifyDeployed {
+		return true
+	}
+
+	deployed, err := t.cfg.Store.VerifyAuditDeployed(ctx)
+	if err != nil {
+		t.log().Warn("retention: could not ask for the verify-evidence store", zap.Error(err))
+
+		return true
+	}
+	if !deployed {
+		if !t.verifyAbsentSaid {
+			t.log().Info("verify-evidence store not deployed; its sweep is skipped")
+			t.verifyAbsentSaid = true
+		}
+
+		return false
+	}
+	t.verifyDeployed = true
+
+	return true
 }
 
 func (t *retentionTask) checkpoint(ctx context.Context, period string) error {

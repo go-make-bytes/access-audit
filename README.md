@@ -182,6 +182,8 @@ An in-memory backend (`store/memory.go`) mirrors the same semantics — idempote
 
 ## Configuration
 
+`SECRET_FILE_WAIT` (default `30s`, `0` turns it off) is how long the start waits for a file named by a `<NAME>_FILE` variable that is missing or empty.
+
 Standard platform/azugo + go-authbyte env applies (`SERVER_URLS`, `SERVICE_NAME`, `ENVIRONMENT`, `AUTH_ISSUER_URL`, `SERVICE_AUDIENCE=svc:access-audit`, `METRICS_ENABLED`, `OTEL_*`). Service-specific:
 
 | Env var | Default | Meaning |
@@ -193,7 +195,7 @@ Standard platform/azugo + go-authbyte env applies (`SERVER_URLS`, `SERVICE_NAME`
 | `ACCESS_AUDIT_RETENTION_INTERVAL` | `24h` | Retention sweep cadence (checkpoint closed periods, then purge) |
 | `ACCESS_AUDIT_CHECKPOINT_DELAY` | `168h` (7 days) | How long after its end a month is sealed. Set it longer than the longest outage after which producers' buffered records should still be part of the checkpoint |
 | `ACCESS_AUDIT_RETENTION_WINDOW` | `8760h` (365 days) | Accountability window; records in periods older than `now − window` are purged unless under hold. The concrete value is a data-protection decision |
-| `VERIFY_AUDIT_RETENTION_DAYS` | `90` | Retention window (days) for the verify abuse-evidence store; its sweep rides the same schedule. IP/user-agent are personal data — the window keeps holding them proportionate |
+| `VERIFY_AUDIT_RETENTION_DAYS` | `90` | Retention window (days) for the verify abuse-evidence store; its sweep rides the same schedule. IP/user-agent are personal data — the window keeps holding them proportionate. A database without the `verify_audit` schema is not swept: the service says so once and starts sweeping as soon as the schema is there |
 
 The seal key is one operator secret. Keep it out of version control, supply it from the secret store, and back it up independently of the database — a lost key makes every stored seal unverifiable, and a key that differs from the one used at append time makes every seal read as a mismatch.
 

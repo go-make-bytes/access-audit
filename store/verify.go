@@ -75,6 +75,27 @@ func (p *Postgres) AppendVerifyEvent(ctx context.Context, ev *VerifyEvent) (stri
 	return res.EventID, nil
 }
 
+// VerifyAuditDeployed implements Store by looking the sweep procedure up in the
+// system catalogs. This is the one read that is not a procedure call: the
+// catalogs are readable whatever the role was granted, so asking writes nothing
+// to the database log, also where the schema is absent, and it needs no
+// procedure that an older database would lack. The procedure is looked up by
+// name rather than by casting to regprocedure, which fails with "permission
+// denied" for a schema the role may not use.
+func (p *Postgres) VerifyAuditDeployed(ctx context.Context) (bool, error) {
+	const query = `SELECT EXISTS (
+		SELECT 1 FROM pg_catalog.pg_proc p
+		JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+		WHERE n.nspname = 'verify_audit' AND p.proname = 'sweep_retention')`
+
+	var deployed bool
+	if err := p.pool.QueryRow(ctx, query).Scan(&deployed); err != nil {
+		return false, fmt.Errorf("store: look for verify_audit.sweep_retention: %w", err)
+	}
+
+	return deployed, nil
+}
+
 // SweepVerifyExpired implements Store via verify_audit.sweep_retention.
 func (p *Postgres) SweepVerifyExpired(ctx context.Context, retentionDays int) (*VerifySweepResult, error) {
 	data, err := p.call(ctx, "verify_audit.sweep_retention", map[string]any{
@@ -106,6 +127,9 @@ func (m *Memory) AppendVerifyEvent(_ context.Context, ev *VerifyEvent) (string, 
 
 	return id, nil
 }
+
+// VerifyAuditDeployed implements Store in memory, which always has the store.
+func (m *Memory) VerifyAuditDeployed(context.Context) (bool, error) { return true, nil }
 
 // SweepVerifyExpired implements Store in memory.
 func (m *Memory) SweepVerifyExpired(_ context.Context, retentionDays int) (*VerifySweepResult, error) {
